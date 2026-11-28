@@ -61,3 +61,62 @@ class OverdueReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()['data'], [])
         with patch.object(settings, 'INTEGRATION_API_KEY', None):
             self.assertEqual(self.client.get(path).status_code, 503)
+
+    def test_historical_period_uses_state_at_period_end(self):
+        from datetime import datetime, date, timezone
+        from src.books.models import BookCopiesModel
+        from src.loans.models import LoansModel
+        self.client.headers['X-Integration-Key'] = 'report-test-key'
+        self.loan.issued_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self.loan.due_date = date(2026, 1, 5)
+        self.loan.returned_at = datetime(2026, 2, 1, tzinfo=timezone.utc)
+        for due, returned, lost in [
+            (date(2026, 1, 5), datetime(2026, 1, 9, 20, 59, tzinfo=timezone.utc), None),
+            (date(2026, 1, 5), datetime(2026, 1, 9, 21, tzinfo=timezone.utc), None),
+            (date(2026, 1, 5), None, datetime(2026, 1, 12, tzinfo=timezone.utc)),
+            (date(2026, 1, 12), datetime(2026, 1, 12, tzinfo=timezone.utc), None),
+        ]:
+            copy = BookCopiesModel(book_id=self.book.id)
+            self.db.add(copy)
+            self.db.flush()
+            self.db.add(LoansModel(copy_id=copy.id, reader_id=self.reader.id,
+                librarian_id=self.librarian.id, issued_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                due_date=due, returned_at=returned, lost_at=lost))
+        self.db.commit()
+        path = '/integration/overdue-report?date_from=2026-01-10&date_to=2026-01-15'
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result['total'], 1)
+        self.assertEqual(result['date_from'], '2026-01-10')
+        self.assertEqual(result['date_to'], '2026-01-15')
+        item = result['data'][0]
+        self.assertEqual(item['id'], str(self.loan.id))
+        self.assertEqual(item['status'], 'active')
+        self.assertEqual(item['overdue_days'], 10)
+        self.assertIsNone(item['returned_at'])
+        # Historical serialization must not alter the actual recorded return.
+        self.assertIsNotNone(self.db.get(LoansModel, self.loan.id).returned_at)
+        all_result = self.client.get(path + '&status=all').json()
+        self.assertEqual(all_result['total'], 3)
+        self.assertEqual({x['status'] for x in all_result['data']}, {'active', 'returned', 'lost'})
+        self.assertEqual(self.client.get(path + '&status=returned').json()['data'][0]['overdue_days'], 5)
+        self.assertEqual(self.client.get(path + '&status=lost').json()['data'][0]['overdue_days'], 7)
+        page = self.client.get(path + '&status=all&skip=1&limit=1').json()
+        self.assertEqual(page['total'], 3)
+        self.assertEqual(len(page['data']), 1)
+        empty = self.client.get('/integration/overdue-report?date_from=2025-01-01&date_to=2025-01-31&status=all').json()
+        self.assertEqual(empty['total'], 0)
+
+    def test_period_requires_both_dates_and_valid_order(self):
+        self.client.headers['X-Integration-Key'] = 'report-test-key'
+        path = '/integration/overdue-report'
+        for query in [
+            'date_from=2026-01-01', 'date_to=2026-01-31',
+            'date_from=2026-01-31&date_to=2026-01-01',
+            'date_from=2099-01-01&date_to=2099-01-31',
+        ]:
+            response = self.client.get(path + '?' + query)
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertEqual(response.json()['detail']['error'], 'INVALID_REPORT_PERIOD')
+        self.assertEqual(self.client.get(path + '?date_from=bad&date_to=2026-01-31').status_code, 422)

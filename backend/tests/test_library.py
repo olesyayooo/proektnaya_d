@@ -95,7 +95,7 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['data'].active_loans, [])
         self.db.add(BooksModel(title='No copies', author='Author', publication_year=2020, publisher='P'))
         self.db.commit()
-        self.assertEqual((await self.service.catalog(self.session, 'No copies', False, 0, 20))['total'], 1)
+        self.assertEqual((await self.service.catalog(self.session, 'No copies', False, 0, 20))['total'], 0)
 
     async def test_unique_active_copy(self):
         self.db.add(LoansModel(copy_id=self.copy.id, reader_id=self.reader.id, librarian_id=self.librarian.id,

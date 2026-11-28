@@ -1,11 +1,10 @@
 from typing import Annotated
-from uuid import UUID
 from fastapi import APIRouter, Query, status
 from src.auth.dependencies import AuthDep, LibrarianDep
 from src.common.schemas import PaginatedResponseSchema, ResponseSchema
 from src.database import SessionDep
 from src.loans.dependencies import LoansServiceDep
-from src.loans.schemas import LoanHistoryOut, LoanStatus, LoanCreate
+from src.loans.schemas import LoanHistoryOut, LoanStatus, LoanCreate, LoanReturn
 
 loans_router = APIRouter(prefix="/loans", tags=["loans"])
 
@@ -33,14 +32,14 @@ async def issue_book(
     return await loans_service.issue(data, current_user, session)
 
 
-@loans_router.post("/{loan_id}/return", response_model=ResponseSchema[LoanHistoryOut])
+@loans_router.post("/return", response_model=ResponseSchema[LoanHistoryOut])
 async def return_book(
-    loan_id: UUID,
+    data: LoanReturn,
     current_user: LibrarianDep,
     session: SessionDep,
     loans_service: LoansServiceDep,
 ):
-    return await loans_service.return_book(loan_id, session)
+    return await loans_service.return_book(data.copy_id, session)
 
 
 @loans_router.get("", response_model=PaginatedResponseSchema[list[LoanHistoryOut]])

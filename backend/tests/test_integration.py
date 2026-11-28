@@ -89,3 +89,22 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(response.json()['data']['books']), 1)
         retry = self.client.post('/integration/purchases', json={**self.body, 'books': [{**self.item, 'quantity': 4}]})
         self.assertTrue(retry.json()['data']['already_imported'])
+
+
+    def test_isbn_and_page_count(self):
+        self.login()
+        item = {**self.item, 'isbn': '978-5-17-090396-4', 'page_count': 864}
+        response = self.client.post('/integration/purchases', json={**self.body, 'books': [item]})
+        self.assertEqual(response.status_code, 200, response.text)
+        book_id = response.json()['data']['books'][0]['book_id']
+        for path in [f'/books/{book_id}', '/books']:
+            data = self.client.get(path).json()['data']
+            if isinstance(data, list):
+                data = next(book for book in data if book['id'] == book_id)
+            self.assertEqual(data['isbn'], '9785170903964')
+            self.assertEqual(data['page_count'], 864)
+        retry = self.client.post('/integration/purchases', json={**self.body, 'books': [{**item, 'isbn': '9785170903964'}]})
+        self.assertTrue(retry.json()['data']['already_imported'])
+        for changes in [{'isbn': 'bad'}, {'page_count': 0}, {'page_count': -1}, {'page_count': 1.5}]:
+            response = self.client.post('/integration/purchases', json={**self.body, 'document_id': 'invalid-fields', 'books': [{**item, **changes}]})
+            self.assertEqual(response.status_code, 422, response.text)

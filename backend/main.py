@@ -50,6 +50,4 @@ docker-compose up -d db
 cd backend
 source .venv/bin/activate
 uvicorn main:app --reload
-alembic revision --autogenerate -m ""
-alembic upgrade head
 """

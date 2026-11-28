@@ -28,7 +28,7 @@ class IssueReturnTests(unittest.IsolatedAsyncioTestCase):
             yield self.session
         app.dependency_overrides[get_db] = session_override
         self.client = TestClient(app)
-        self.body = {'book_id': str(self.book_id), 'reader_card': 1234567890, 'due_date': self.today.isoformat()}
+        self.body = {'copy_id': self.copy.id, 'reader_card': 1234567890, 'due_date': self.today.isoformat()}
 
     def login(self, user):
         app.dependency_overrides[get_current_user] = lambda: user
@@ -37,13 +37,13 @@ class IssueReturnTests(unittest.IsolatedAsyncioTestCase):
         self.login(self.librarian)
         blocked = self.client.post('/loans', json=self.body)
         self.assertEqual(blocked.status_code, 409, blocked.text)
-        self.assertEqual(blocked.json()['detail']['error'], 'NO_AVAILABLE_COPIES')
-        returned = self.client.post(f'/loans/{self.loan_id}/return')
+        self.assertEqual(blocked.json()['detail']['error'], 'COPY_ALREADY_LOANED')
+        returned = self.client.post('/loans/return', json={'copy_id': self.copy.id})
         self.assertEqual(returned.status_code, 200, returned.text)
         timestamp = returned.json()['data']['returned_at']
         self.assertIsNotNone(timestamp)
         self.assertTrue(self.client.get(f'/books/{self.book_id}').json()['data']['available'])
-        repeated = self.client.post(f'/loans/{self.loan_id}/return')
+        repeated = self.client.post('/loans/return', json={'copy_id': self.copy.id})
         self.assertEqual(repeated.status_code, 409)
         self.assertEqual(repeated.json()['detail']['error'], 'LOAN_ALREADY_RETURNED')
         issued = self.client.post('/loans', json=self.body)
@@ -51,7 +51,7 @@ class IssueReturnTests(unittest.IsolatedAsyncioTestCase):
         data = issued.json()['data']
         self.assertEqual(data['reader_id'], str(self.reader.id))
         self.assertEqual(data['librarian_id'], str(self.librarian.id))
-        self.assertEqual(data['copy_id'], str(self.copy.id))
+        self.assertEqual(data['copy_id'], self.copy.id)
         self.assertIsNone(data['returned_at'])
         self.assertFalse(self.client.get(f'/books/{self.book_id}').json()['data']['available'])
         self.login(self.reader)
@@ -61,14 +61,15 @@ class IssueReturnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.get('/loans/me?status=returned').json()['total'], 1)
 
     def test_errors_and_authorization(self):
-        for path, body in [('/loans', self.body), (f'/loans/{self.loan_id}/return', None)]:
+        for path, body in [('/loans', self.body), ('/loans/return', {'copy_id': self.copy.id})]:
             self.assertEqual(self.client.post(path, json=body).status_code, 401)
             self.login(self.reader)
             self.assertEqual(self.client.post(path, json=body).status_code, 403)
             app.dependency_overrides.pop(get_current_user)
         self.login(self.librarian)
+        self.client.post('/loans/return', json={'copy_id': self.copy.id})
         cases = [
-            ({**self.body, 'book_id': str(uuid4())}, 404, 'BOOK_NOT_FOUND'),
+            ({**self.body, 'copy_id': 999999}, 404, 'COPY_NOT_FOUND'),
             ({**self.body, 'reader_card': 999999}, 404, 'READER_NOT_FOUND'),
             ({**self.body, 'due_date': (self.today - timedelta(days=1)).isoformat()}, 400, 'INVALID_DUE_DATE'),
         ]
@@ -77,14 +78,15 @@ class IssueReturnTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, code, response.text)
             self.assertEqual(response.json()['detail']['error'], error)
         self.assertEqual(self.client.post('/loans', json={**self.body, 'reader_card': -1}).status_code, 422)
-        missing = self.client.post(f'/loans/{uuid4()}/return')
+        missing = self.client.post('/loans/return', json={'copy_id': 999999})
         self.assertEqual(missing.status_code, 404)
-        self.assertEqual(missing.json()['detail']['error'], 'LOAN_NOT_FOUND')
+        self.assertEqual(missing.json()['detail']['error'], 'COPY_NOT_FOUND')
 
     async def test_unique_constraint_conflict_handling(self):
         repo = AsyncMock()
         repo.get_reader_by_card.return_value = self.reader
-        repo.get_free_copy.return_value = self.copy
+        repo.lock_copy.return_value = self.copy
+        repo.get_active_for_copy.return_value = None
         original = Exception('duplicate')
         original.constraint_name = 'uq_loans_active_copy'
         repo.create.side_effect = IntegrityError('insert', {}, original)
@@ -97,3 +99,27 @@ class IssueReturnTests(unittest.IsolatedAsyncioTestCase):
         original.constraint_name = 'some_other_constraint'
         with self.assertRaises(IntegrityError):
             await service.issue(LoanCreate(**self.body), self.librarian, session)
+
+
+    def test_issue_uses_selected_copy_and_numeric_contract(self):
+        from src.books.models import BookCopiesModel
+        spare = BookCopiesModel(book_id=self.book_id)
+        self.db.add(spare)
+        self.db.commit()
+        spare_id = spare.id
+        self.login(self.librarian)
+        # A free copy exists, but the selected copy is busy: do not silently choose another.
+        self.assertEqual(self.client.post('/loans', json=self.body).status_code, 409)
+        selected = self.client.post('/loans', json={**self.body, 'copy_id': spare_id})
+        self.assertEqual(selected.status_code, 201, selected.text)
+        self.assertEqual(selected.json()['data']['copy_id'], spare_id)
+        returned = self.client.post('/loans/return', json={'copy_id': spare_id})
+        self.assertEqual(returned.status_code, 200, returned.text)
+        self.assertEqual(returned.json()['data']['id'], selected.json()['data']['id'])
+        self.assertIsNone(self.db.get(type(self.loan), self.loan_id).returned_at)
+        for invalid in [0, -1, str(spare_id), str(uuid4()), 1.5]:
+            self.assertEqual(self.client.post('/loans', json={**self.body, 'copy_id': invalid}).status_code, 422)
+            self.assertEqual(self.client.post('/loans/return', json={'copy_id': invalid}).status_code, 422)
+        self.assertEqual(self.client.post('/loans', json={
+            'book_id': str(self.book_id), 'reader_card': 1234567890, 'due_date': self.today.isoformat()
+        }).status_code, 422)
