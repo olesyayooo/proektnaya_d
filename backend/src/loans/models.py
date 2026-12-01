@@ -15,7 +15,7 @@ class LoansModel(Base):
         CheckConstraint("returned_at IS NULL OR returned_at >= issued_at", name="ck_loans_returned_at"),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    copy_id: Mapped[int] = mapped_column(ForeignKey("book_copies.id"), index=True)
+    copy_id: Mapped[UUID] = mapped_column(ForeignKey("book_copies.id"), index=True)
     reader_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
     librarian_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

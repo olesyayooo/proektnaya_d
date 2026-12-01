@@ -1,6 +1,6 @@
 from typing import Annotated
 from uuid import UUID
-from fastapi import APIRouter, Query, Path
+from fastapi import APIRouter, Query
 from src.auth.dependencies import OptionalAuthDep, LibrarianDep
 from src.books.dependencies import BooksServiceDep
 from src.books.schemas import BookOut, LibrarianBookOut, WriteOffRequest, BookCopyOut, CopyDetailsOut
@@ -41,7 +41,7 @@ async def manage_catalog(
 
 @books_router.get("/copies/{copy_id}", response_model=ResponseSchema[CopyDetailsOut])
 async def find_copy(
-    copy_id: Annotated[int, Path(gt=0)],
+    copy_id: UUID,
     current_user: LibrarianDep,
     session: SessionDep,
     books_service: BooksServiceDep,

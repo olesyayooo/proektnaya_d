@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class LoanOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
-    copy_id: int
+    copy_id: UUID
     reader_id: UUID
     librarian_id: UUID
     issued_at: datetime
@@ -50,11 +50,11 @@ class LoanHistoryOut(LoanOut):
 
 class LoanCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    copy_id: int = Field(gt=0, strict=True)
+    copy_id: UUID
     reader_card: int = Field(gt=0, le=9_223_372_036_854_775_807)
     due_date: date
 
 
 class LoanReturn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    copy_id: int = Field(gt=0, strict=True)
+    copy_id: UUID

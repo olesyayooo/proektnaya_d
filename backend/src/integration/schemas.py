@@ -68,7 +68,7 @@ class PeriodReportOut(PaginatedResponseSchema[list[ReportItem]], Generic[ReportI
 
 
 class WriteOffReportItem(BaseModel):
-    copy_id: int
+    copy_id: UUID
     book_id: UUID
     title: str
     author: str

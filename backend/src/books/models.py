@@ -1,6 +1,6 @@
 from uuid import UUID, uuid4
 from datetime import datetime
-from sqlalchemy import ForeignKey, String, Integer, CheckConstraint, Boolean, DateTime, Identity
+from sqlalchemy import ForeignKey, String, Integer, CheckConstraint, Boolean, DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 from src.database import Base
 
@@ -19,7 +19,7 @@ class BooksModel(Base):
 
 class BookCopiesModel(Base):
     __tablename__ = "book_copies"
-    id: Mapped[int] = mapped_column(Integer, Identity(start=100001), primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     book_id: Mapped[UUID] = mapped_column(ForeignKey("books.id"), index=True)
     is_written_off: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     written_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -32,13 +32,13 @@ class WriteOffReason(str, Enum):
 
 
 class WriteOffRequest(BaseModel):
-    copy_id: int = Field(gt=0, strict=True)
+    copy_id: UUID
     reason: WriteOffReason
 
 
 class BookCopyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: int
+    id: UUID
     book_id: UUID
     is_written_off: bool
     written_off_at: datetime | None

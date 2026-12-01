@@ -31,7 +31,7 @@ class WriteOffTests(unittest.IsolatedAsyncioTestCase):
 
     def write_off(self, reason, copy_id=None):
         return self.client.post(f'/books/{self.book_id}/write-off', json={
-            'copy_id': copy_id or self.copy_id, 'reason': reason})
+            'copy_id': str(self.copy_id if copy_id is None else copy_id), 'reason': reason})
 
     def test_lost_closes_loan_preserves_history_and_hides_catalog(self):
         self.login(self.librarian)
@@ -51,13 +51,13 @@ class WriteOffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(details['active_loans'], [])
         self.assertTrue(details['copies'][0]['is_written_off'])
         self.assertEqual(self.write_off('lost').status_code, 409)
-        self.assertEqual(self.client.post('/loans/return', json={'copy_id': self.copy_id}).json()['detail']['error'], 'LOAN_LOST')
+        self.assertEqual(self.client.post('/loans/return', json={'copy_id': str(self.copy_id)}).json()['detail']['error'], 'LOAN_LOST')
         self.assertEqual(self.client.get('/loans?status=lost').json()['total'], 1)
         self.login(self.reader)
         self.assertEqual(self.client.get(f'/books/{self.book_id}').status_code, 404)
         self.assertEqual(self.client.get('/loans/me?status=lost').json()['total'], 1)
         self.login(self.librarian)
-        issued = self.client.post('/loans', json={'copy_id': self.copy_id, 'reader_card': 1234567890, 'due_date': '2099-01-01'})
+        issued = self.client.post('/loans', json={'copy_id': str(self.copy_id), 'reader_card': 1234567890, 'due_date': '2099-01-01'})
         self.assertEqual(issued.json()['detail']['error'], 'COPY_WRITTEN_OFF')
 
     def test_damaged_outdated_require_return_and_counts_exclude_written_off(self):
@@ -66,7 +66,7 @@ class WriteOffTests(unittest.IsolatedAsyncioTestCase):
             response = self.write_off(reason)
             self.assertEqual(response.status_code, 409)
             self.assertEqual(response.json()['detail']['error'], 'COPY_ON_LOAN')
-        self.assertEqual(self.client.post('/loans/return', json={'copy_id': self.copy_id}).status_code, 200)
+        self.assertEqual(self.client.post('/loans/return', json={'copy_id': str(self.copy_id)}).status_code, 200)
         spare = BookCopiesModel(book_id=self.book_id)
         self.db.add(spare)
         self.db.commit()
@@ -86,8 +86,9 @@ class WriteOffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.get('/books/manage').status_code, 403)
         self.login(self.librarian)
         self.assertEqual(self.write_off('wrong').status_code, 422)
-        self.assertEqual(self.write_off('lost', 999999).status_code, 404)
-        wrong_book = self.client.post(f'/books/{uuid4()}/write-off', json={'copy_id': self.copy_id, 'reason': 'lost'})
+        self.assertEqual(self.write_off('lost', uuid4()).status_code, 404)
+        self.assertEqual(self.write_off('lost', 999999).status_code, 422)
+        wrong_book = self.client.post(f'/books/{uuid4()}/write-off', json={'copy_id': str(self.copy_id), 'reason': 'lost'})
         self.assertEqual(wrong_book.status_code, 404)
 
     async def test_write_off_rolls_back_loan_and_copy_together(self):
@@ -99,7 +100,7 @@ class WriteOffTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.db.get(LoansModel, self.loan_id).lost_at)
 
 
-    def test_lookup_by_numeric_copy_number(self):
+    def test_lookup_by_copy_uuid(self):
         path = f'/books/copies/{self.copy_id}'
         self.assertEqual(self.client.get(path).status_code, 401)
         self.login(self.reader)
@@ -108,14 +109,14 @@ class WriteOffTests(unittest.IsolatedAsyncioTestCase):
         response = self.client.get(path)
         self.assertEqual(response.status_code, 200, response.text)
         data = response.json()['data']
-        self.assertEqual(data['id'], self.copy_id)
-        self.assertIsInstance(data['id'], int)
+        self.assertEqual(data['id'], str(self.copy_id))
+        self.assertIsInstance(data['id'], str)
         self.assertEqual(data['book']['id'], str(self.book_id))
-        self.assertEqual(data['active_loan']['copy_id'], self.copy_id)
+        self.assertEqual(data['active_loan']['copy_id'], str(self.copy_id))
         self.assertEqual(self.write_off('lost').status_code, 200)
         data = self.client.get(path).json()['data']
         self.assertTrue(data['is_written_off'])
         self.assertIsNone(data['active_loan'])
-        self.assertEqual(self.client.get('/books/copies/999999').status_code, 404)
+        self.assertEqual(self.client.get(f'/books/copies/{uuid4()}').status_code, 404)
         self.assertEqual(self.client.get('/books/copies/0').status_code, 422)
         self.assertEqual(self.client.get('/books/copies/not-a-number').status_code, 422)

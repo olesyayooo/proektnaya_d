@@ -31,6 +31,8 @@ class PeriodReportsTests(unittest.IsolatedAsyncioTestCase):
                                    written_off_by=self.librarian.id)
             self.db.add(copy)
             self.db.flush()
+            if reason == 'lost':
+                self.lost_copy_id = copy.id
         # Both write-off boundaries must be covered independently of loan status.
         self.copy.is_written_off = True
         self.copy.written_off_at = utc('2026-11-09T21:00:00')
@@ -58,11 +60,24 @@ class PeriodReportsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report['date_to'], '2026-11-10')
         self.assertEqual(report['total'], 2)
         self.assertEqual([item['write_off_reason'] for item in report['data']], ['damaged', 'lost'])
-        for item in report['data']:
+        expected = [
+            (self.copy.id, utc('2026-11-09T21:00:00')),
+            (self.lost_copy_id, utc('2026-11-10T20:59:59.999999')),
+        ]
+        for item, (copy_id, written_off_at) in zip(report['data'], expected, strict=True):
             self.assertEqual(item['book_id'], str(self.book.id))
             self.assertEqual(item['isbn'], '9785170903964')
             self.assertIn('written_off_at', item)
-            self.assertIsInstance(item['copy_id'], int)
+            self.assertEqual(item['copy_id'], str(copy_id))
+            self.assertEqual(len(item['copy_id']), 36)
+            # The in-memory SQLite fixture stores UTC timestamps without an offset.
+            timestamp = datetime.fromisoformat(item['written_off_at'])
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            self.assertEqual(timestamp, written_off_at)
+        second = self.client.get('/integration/write-offs-report' + self.query + '&skip=1&limit=1').json()
+        self.assertEqual(second['total'], 2)
+        self.assertEqual(second['data'], report['data'][1:])
         page = self.client.get('/integration/write-offs-report' + self.query + '&skip=2&limit=1').json()
         self.assertEqual(page['total'], 2)
         self.assertEqual(page['data'], [])
