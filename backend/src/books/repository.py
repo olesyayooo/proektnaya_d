@@ -73,3 +73,8 @@ class BooksRepository:
 
     async def find_copy(self, copy_id, session):
         return await session.scalar(select(BookCopiesModel).where(BookCopiesModel.id == copy_id))
+
+
+    async def lock_book(self, book_id, session):
+        return await session.scalar(select(BooksModel).where(BooksModel.id == book_id)
+                                    .with_for_update().execution_options(populate_existing=True))

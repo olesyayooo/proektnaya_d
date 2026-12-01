@@ -88,3 +88,19 @@ class BooksService:
         result = CopyDetailsOut(**BookCopyOut.model_validate(copy).model_dump(),
                                 book=BookOut(**book_data(*book)), active_loan=active)
         return {"success": True, "data": result}
+
+
+    async def update_edition(self, book_id, data, current_user, session):
+        try:
+            book = await self.books_repo.lock_book(book_id, session)
+            if book is None:
+                raise HTTPException(status_code=404, detail={"message": "Книга не найдена", "error": "BOOK_NOT_FOUND"})
+            for field, value in data.model_dump().items():
+                setattr(book, field, value)
+            await session.flush()
+            result = await self.get_book(book_id, current_user, session)
+            await session.commit()
+            return result
+        except Exception:
+            await session.rollback()
+            raise

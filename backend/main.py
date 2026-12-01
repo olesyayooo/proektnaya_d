@@ -1,53 +1,59 @@
-from fastapi import FastAPI
-from contextlib import asynccontextmanager
-from fastapi.middleware.cors import CORSMiddleware
 import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from src.database import engine, Base
-from src.routers import router
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import OperationalError
+
 import src.models
+from src.database import Base, engine
+from src.demo import seed_demo
+from src.routers import router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    for i in range(10):
-        try:
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
-            print("Database is ready")
-            break
-        except Exception as e:
-            print(f"Database is not ready yet ({i + 1}/10): {e}")
-            await asyncio.sleep(2)
-    else:
-        raise RuntimeError("Could not connect to database")
+    try:
+        for attempt in range(10):
+            try:
+                async with engine.begin() as connection:
+                    await connection.run_sync(Base.metadata.create_all)
+                break
+            except (OSError, OperationalError):
+                if attempt == 9:
+                    raise
+                await asyncio.sleep(2)
+        await seed_demo()
+        yield
+    finally:
+        await engine.dispose()
 
-    yield
 
-app = FastAPI(
-    lifespan=lifespan,
-    servers=[{"url": "http://localhost:8000", "description": "Local"}],
-    root_path="/api"
-    )
-
-origins = [
-    "http://localhost:5173",
-    "http://192.168.31.231:5173",
-]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app = FastAPI(title="Библиотека № 17", lifespan=lifespan)
 app.include_router(router)
-for route in app.routes:
-    print(route.path)
 
-"""
-docker-compose up -d db
-cd backend
-source .venv/bin/activate
-uvicorn main:app --reload
-"""
+
+@app.get("/health", include_in_schema=False)
+async def health():
+    return {"status": "ok"}
+
+
+web_app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+web_app.mount("/api", app)
+dist = Path(__file__).parent / "dist"
+if dist.is_dir():
+    @web_app.get("/", include_in_schema=False)
+    @web_app.get("/index.html", include_in_schema=False)
+    @web_app.get("/catalog", include_in_schema=False)
+    @web_app.get("/catalog/{book_id:uuid}", include_in_schema=False)
+    @web_app.get("/login", include_in_schema=False)
+    @web_app.get("/reader", include_in_schema=False)
+    @web_app.get("/reader/loans", include_in_schema=False)
+    @web_app.get("/staff", include_in_schema=False)
+    @web_app.get("/staff/{section}", include_in_schema=False)
+    async def frontend_index():
+        return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
+
+    web_app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

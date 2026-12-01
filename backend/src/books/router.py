@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Path
 from src.auth.dependencies import OptionalAuthDep, LibrarianDep
 from src.books.dependencies import BooksServiceDep
-from src.books.schemas import BookOut, LibrarianBookOut, WriteOffRequest, BookCopyOut, CopyDetailsOut
+from src.books.schemas import BookEditionUpdate, BookOut, LibrarianBookOut, WriteOffRequest, BookCopyOut, CopyDetailsOut
 from src.common.schemas import ResponseSchema, PaginatedResponseSchema
 from src.database import SessionDep
 
@@ -68,3 +68,9 @@ async def write_off_book(
     books_service: BooksServiceDep,
 ):
     return await books_service.write_off(book_id, data, current_user, session)
+
+
+@books_router.patch("/{book_id}/edition", response_model=ResponseSchema[LibrarianBookOut])
+async def update_edition(book_id: UUID, data: BookEditionUpdate, current_user: LibrarianDep,
+                         session: SessionDep, books_service: BooksServiceDep):
+    return await books_service.update_edition(book_id, data, current_user, session)
