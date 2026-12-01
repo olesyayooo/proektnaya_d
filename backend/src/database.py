@@ -5,7 +5,7 @@ from sqlalchemy.orm import declarative_base
 
 from src.configs import settings
 
-engine = create_async_engine(settings.DATABASE_URL, echo=True)
+engine = create_async_engine(settings.DATABASE_URL)
 new_session = async_sessionmaker(engine, expire_on_commit=False)
 
 async def get_db():
